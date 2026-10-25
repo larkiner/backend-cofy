@@ -1,5 +1,6 @@
 package com.cafeteria.api.interno.metrica;
 
+import jakarta.validation.constraints.Positive;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -18,7 +19,8 @@ public class MetricasController {
 
     @GetMapping
     public List<MetricaSucursal> metricas(
-            @RequestParam(required = false) Long sucursalId) {
+            @RequestParam(required = false)
+            @Positive(message = "La sucursal no es válida") Long sucursalId) {
         if (sucursalId != null) {
             return metricaSucursalRepository.findBySucursalIdOrderByFechaDesc(sucursalId);
         }

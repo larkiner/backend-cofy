@@ -1,12 +1,14 @@
 package com.cafeteria.api.config;
 
 import com.cafeteria.api.auth.JwtAuthFilter;
-import jakarta.servlet.http.HttpServletResponse;
+import com.cafeteria.api.error.RespuestaErrorJson;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -14,8 +16,8 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -25,7 +27,8 @@ import java.util.List;
 /**
  * Matriz de autorización por rol (el rol viaja en el JWT):
  *
- *  PÚBLICO ......... menú, sucursales, registro y login
+ *  PÚBLICO ......... menú, sucursales, registro (POST) y login (POST)
+ *  Autenticado ..... logout y cambio de contraseña (cualquier rol; sin token => 401)
  *  CLIENTE ......... su perfil, sus pedidos y pagos
  *  Personal ........ tablero de pedidos, entrega, su perfil y turnos
  *  SUPERVISOR/ADMIN  métricas y creación de turnos
@@ -40,8 +43,14 @@ public class SecurityConfig {
             {"BARISTA", "CAJERO", "SUPERVISOR", "ADMIN"};
 
     private final JwtAuthFilter jwtAuthFilter;
+    private final RateLimitingFilter rateLimitingFilter;
+    private final RespuestaErrorJson respuestaErrorJson;
 
-    /** Orígenes permitidos del frontend (separados por coma, configurables por entorno). */
+    /**
+     * Orígenes permitidos del frontend (separados por coma, configurables por entorno).
+     * Se validan al arrancar (ver {@link OrigenesCors}). En producción NO debe incluirse
+     * http://localhost:4200 (hallazgo SEG-14).
+     */
     @Value("${app.cors.allowed-origins}")
     private List<String> allowedOrigins;
 
@@ -75,7 +84,12 @@ public class SecurityConfig {
                 // vuelve a pasar por seguridad y se enmascara como 401 sin cuerpo.
                 .requestMatchers("/error").permitAll()
                 .requestMatchers("/api/pagos/stripe/webhook").permitAll()
-                .requestMatchers("/api/menu/**", "/api/auth/**", "/api/sucursales/**").permitAll()
+                // Solo estos dos endpoints de auth son públicos (hallazgo BAC-02):
+                // logout y cambio de contraseña exigen token, y sin él dan 401.
+                .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/registro").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/auth/logout").authenticated()
+                .requestMatchers(HttpMethod.PUT, "/api/auth/password").authenticated()
+                .requestMatchers("/api/menu/**", "/api/sucursales/**").permitAll()
                 // ---------- Clientes ----------
                 .requestMatchers("/api/clientes/**", "/api/pedidos/**").hasRole("CLIENTE")
                 // ---------- Solo ADMIN: inventario (y subida de las fotos de producto) ----------
@@ -91,13 +105,42 @@ public class SecurityConfig {
                 .requestMatchers("/api/interno/**").hasAnyRole(ROLES_PERSONAL)
                 // ---------- Resto: autenticado ----------
                 .anyRequest().authenticated())
-            // Sin token (o inválido) en ruta protegida => 401, no 403
-            .exceptionHandling(ex -> ex.authenticationEntryPoint(
-                (request, response, authException) ->
-                    response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "No autenticado")))
+            // Sin token (o inválido) en ruta protegida => 401, no 403. Se escribe el
+            // JSON a mano (misma forma que ErrorResponse): con
+            // spring.web.error.include-message=never, sendError() perdería el texto.
+            .exceptionHandling(ex -> ex
+                .authenticationEntryPoint((request, response, authException) ->
+                    respuestaErrorJson.escribir(request, response,
+                        HttpStatus.UNAUTHORIZED, "No autenticado"))
+                .accessDeniedHandler((request, response, accessDeniedException) ->
+                    respuestaErrorJson.escribir(request, response,
+                        HttpStatus.FORBIDDEN, "No tienes permiso para esta acción")))
             // Valida el JWT antes del resto de la cadena de seguridad
-            .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
+            .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
+            // Rate limiting justo después: necesita al usuario ya autenticado por el JWT
+            .addFilterAfter(rateLimitingFilter, JwtAuthFilter.class);
         return http.build();
+    }
+
+    /**
+     * JwtAuthFilter y RateLimitingFilter son {@code @Component} (Boot los registraría
+     * también como filtros de servlet, ejecutándolos dos veces y el de rate limiting
+     * ANTES de conocer al usuario). Solo deben correr dentro de la cadena de Spring
+     * Security. Métodos estáticos para no instanciar esta configuración antes de tiempo.
+     */
+    @Bean
+    static FilterRegistrationBean<JwtAuthFilter> jwtAuthFilterSinRegistroDeServlet(JwtAuthFilter filtro) {
+        FilterRegistrationBean<JwtAuthFilter> registro = new FilterRegistrationBean<>(filtro);
+        registro.setEnabled(false);
+        return registro;
+    }
+
+    @Bean
+    static FilterRegistrationBean<RateLimitingFilter> rateLimitingFilterSinRegistroDeServlet(
+            RateLimitingFilter filtro) {
+        FilterRegistrationBean<RateLimitingFilter> registro = new FilterRegistrationBean<>(filtro);
+        registro.setEnabled(false);
+        return registro;
     }
 
     /** BCrypt: mismo algoritmo con el que se guardan los password_hash. */
@@ -106,15 +149,25 @@ public class SecurityConfig {
         return new BCryptPasswordEncoder();
     }
 
-    /** Permite las peticiones del frontend Angular en desarrollo. */
+    /**
+     * CORS del frontend Angular. Solo para {@code /api/**}; métodos y cabeceras
+     * explícitos (los que el frontend usa de verdad: Authorization por el
+     * interceptor de sesión, ngrok-skip-browser-warning por el del túnel,
+     * Content-Type/Accept por HttpClient). Sin credenciales: el token viaja en
+     * un header, no en cookies.
+     */
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(allowedOrigins);
-        config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(List.of("*"));
+        config.setAllowedOrigins(OrigenesCors.validar(allowedOrigins));
+        config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE"));
+        config.setAllowedHeaders(List.of(
+                "Authorization", "Content-Type", "Accept", "ngrok-skip-browser-warning"));
+        config.setExposedHeaders(List.of("Retry-After"));
+        config.setAllowCredentials(false);
+        config.setMaxAge(3600L);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-        source.registerCorsConfiguration("/**", config);
+        source.registerCorsConfiguration("/api/**", config);
         return source;
     }
 }

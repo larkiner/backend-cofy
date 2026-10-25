@@ -3,6 +3,7 @@ package com.cafeteria.api.interno.producto;
 import com.cafeteria.api.interno.producto.dto.CategoriaRequest;
 import com.cafeteria.api.interno.producto.dto.ProductoRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -41,8 +42,9 @@ public class ProductoAdminController {
     }
 
     @PutMapping("/productos/{id}")
-    public Producto actualizarProducto(@PathVariable Long id,
-                                       @Valid @RequestBody ProductoRequest request) {
+    public Producto actualizarProducto(
+            @PathVariable @Positive(message = "El identificador no es válido") Long id,
+            @Valid @RequestBody ProductoRequest request) {
         return productoAdminService.actualizarProducto(id, request);
     }
 

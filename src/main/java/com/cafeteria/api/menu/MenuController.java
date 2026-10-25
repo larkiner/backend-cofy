@@ -1,6 +1,7 @@
 package com.cafeteria.api.menu;
 
 import com.cafeteria.api.config.CatalogoCacheControl;
+import jakarta.validation.constraints.Positive;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -28,7 +29,8 @@ public class MenuController {
     }
 
     @GetMapping("/categoria/{categoriaId}")
-    public ResponseEntity<List<MenuItem>> listarPorCategoria(@PathVariable Long categoriaId) {
+    public ResponseEntity<List<MenuItem>> listarPorCategoria(
+            @PathVariable @Positive(message = "La categoría no es válida") Long categoriaId) {
         return catalogoCacheControl.ok(menuService.obtenerMenuPorCategoria(categoriaId));
     }
 }

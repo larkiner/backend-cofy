@@ -1,6 +1,7 @@
 package com.cafeteria.api.interno.trabajador;
 
 import com.cafeteria.api.auth.CredencialService;
+import com.cafeteria.api.auth.PoliticaPassword;
 import com.cafeteria.api.interno.sucursal.SucursalInternaRepository;
 import com.cafeteria.api.interno.trabajador.dto.CrearTrabajadorRequest;
 import com.cafeteria.api.interno.trabajador.dto.TrabajadorCreadoResponse;
@@ -27,6 +28,10 @@ public class TrabajadorAdminService {
 
     public TrabajadorCreadoResponse crear(CrearTrabajadorRequest request) {
         String email = request.email().trim().toLowerCase();
+
+        // Misma política de contraseñas que el registro público (hallazgo SEG-13):
+        // rechaza claves triviales y las de más de 72 bytes (límite de bcrypt).
+        PoliticaPassword.validar(request.password());
 
         if (credencialService.emailRegistrado(email)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,

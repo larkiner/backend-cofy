@@ -6,6 +6,7 @@ import com.cafeteria.api.pedido.dto.PedidoCreadoResponse;
 import com.cafeteria.api.pedido.dto.PedidoDetalleResponse;
 import com.cafeteria.api.pedido.dto.StripePaymentIntentResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -50,26 +51,30 @@ public class PedidoController {
     }
 
     @GetMapping("/{id}")
-    public PedidoDetalleResponse detalle(Authentication auth, @PathVariable Long id) {
+    public PedidoDetalleResponse detalle(Authentication auth,
+                                        @PathVariable @Positive(message = "El identificador no es válido") Long id) {
         return pedidoService.detalle(auth.getName(), id);
     }
 
     @PostMapping("/{id}/pago")
     @ResponseStatus(HttpStatus.CREATED)
-    public void pagar(Authentication auth, @PathVariable Long id,
+    public void pagar(Authentication auth,
+                      @PathVariable @Positive(message = "El identificador no es válido") Long id,
                       @Valid @RequestBody PagoRequest request) {
         pedidoService.pagar(auth.getName(), id, request.metodo());
     }
 
     /** Crea o recupera el PaymentIntent asociado al pedido del cliente. */
     @PostMapping("/{id}/pago/stripe")
-    public StripePaymentIntentResponse iniciarPagoStripe(Authentication auth, @PathVariable Long id) {
+    public StripePaymentIntentResponse iniciarPagoStripe(
+            Authentication auth, @PathVariable @Positive(message = "El identificador no es válido") Long id) {
         return pedidoService.iniciarPagoStripe(auth.getName(), id);
     }
 
     /** Simula la confirmación de la pasarela: devuelve el pedido con su código. */
     @PostMapping("/{id}/pago/confirmar")
-    public PedidoClienteVista confirmarPago(Authentication auth, @PathVariable Long id) {
+    public PedidoClienteVista confirmarPago(
+            Authentication auth, @PathVariable @Positive(message = "El identificador no es válido") Long id) {
         return pedidoService.confirmarPago(auth.getName(), id);
     }
 }

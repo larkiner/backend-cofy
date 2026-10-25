@@ -4,6 +4,7 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
 /**
@@ -20,7 +21,8 @@ public record CrearTrabajadorRequest(
         @Size(max = 150)
         String email,
 
-        @Size(max = 20)
+        // Opcional, pero si viene tiene el mismo formato que en el registro.
+        @Pattern(regexp = "\\d{10}", message = "El teléfono debe tener exactamente 10 dígitos")
         String telefono,
 
         @NotBlank(message = "La contraseña es obligatoria")
@@ -33,6 +35,7 @@ public record CrearTrabajadorRequest(
         String rol,
 
         @NotNull(message = "La sucursal es obligatoria")
+        @Positive(message = "La sucursal no es válida")
         Long sucursalId
 ) {
 }

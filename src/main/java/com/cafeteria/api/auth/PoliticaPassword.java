@@ -3,6 +3,7 @@ package com.cafeteria.api.auth;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Set;
 
 /**
@@ -12,10 +13,19 @@ import java.util.Set;
  * solo numericas, un unico caracter repetido, secuencias obvias y las
  * mas comunes de las filtraciones publicas.
  *
- * Se aplica en el alta de cuentas ({@link RegistroService}) y en el
- * cambio de contrasena ({@link PasswordService}).
+ * Tambien rechaza las que superan el limite de bcrypt: 72 BYTES (no
+ * caracteres). Con caracteres multibyte (tildes, emojis) una contrasena de
+ * 72 caracteres o menos puede pasar la validacion de longitud del DTO y aun
+ * asi hacer que bcrypt lance IllegalArgumentException (un 500).
+ *
+ * Se aplica en el alta de cuentas ({@link RegistroService}), en el cambio
+ * de contrasena ({@link PasswordService}) y en el alta de personal
+ * (TrabajadorAdminService, de ahi que sea publica).
  */
-final class PoliticaPassword {
+public final class PoliticaPassword {
+
+    /** Limite de bcrypt, en bytes UTF-8. */
+    public static final int MAX_BYTES = 72;
 
     /** Muestra de contrasenas muy comunes (en minusculas). */
     private static final Set<String> COMUNES = Set.of(
@@ -27,8 +37,18 @@ final class PoliticaPassword {
     private PoliticaPassword() {
     }
 
+    /** ¿La contrasena cabe en los 72 bytes UTF-8 que admite bcrypt? */
+    public static boolean cabeEnBcrypt(String password) {
+        return password.getBytes(StandardCharsets.UTF_8).length <= MAX_BYTES;
+    }
+
     /** Lanza 400 si la contrasena no cumple la politica minima. */
-    static void validar(String password) {
+    public static void validar(String password) {
+        if (!cabeEnBcrypt(password)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "La contraseña no puede superar los 72 bytes (las tildes y símbolos "
+                            + "ocupan más de uno); usa una más corta");
+        }
         String normal = password.toLowerCase();
 
         if (COMUNES.contains(normal)) {

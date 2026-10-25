@@ -1,22 +1,45 @@
 package com.cafeteria.api.config;
 
+import com.cafeteria.api.error.RespuestaErrorJson;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Rate limiting simple (ventana fija en memoria) para los endpoints de
- * autenticación. Frena la fuerza bruta de credenciales y el intento de
- * adivinar las claves de invitación empleado/admin del registro.
+ * Rate limiting simple (ventana fija en memoria) con tres límites, todos por
+ * minuto y configurables ({@code app.rate-limit.*}):
+ *
+ *  a) Auth sensible por IP: login, registro y cambio de contraseña (10). Frena la
+ *     fuerza bruta de credenciales.
+ *  b) General por IP: todo {@code /api/**} (300).
+ *  c) General por usuario autenticado, por el email del JWT (120): un token no
+ *     sirve para saturar la API aunque rote de IP.
+ *
+ * La IP la resuelve {@link ResolutorIpCliente} (detrás de ngrok/Docker la IP del
+ * socket es siempre la del proxy). El bloqueo por cuenta del login (emails con
+ * contraseña errónea repetida) vive en {@code IntentosLoginService}.
+ *
+ * Se ejecuta DENTRO de la cadena de Spring Security, justo después de
+ * {@code JwtAuthFilter} (así ya conoce al usuario); su auto-registro como filtro
+ * de servlet se desactiva en {@link SecurityConfig}. Exentos: preflight CORS
+ * (OPTIONS), el webhook de Stripe (lo llama Stripe, firmado) y /error.
  *
  * En memoria a propósito, coherente con el resto del proyecto (una sola
  * instancia). Para varias instancias, sustituir por un contador
@@ -25,22 +48,65 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class RateLimitingFilter extends OncePerRequestFilter {
 
-    private static final String RUTA_PROTEGIDA = "/api/auth/";
-    /** 429 Too Many Requests (no está en las constantes del API servlet). */
-    private static final int SC_TOO_MANY_REQUESTS = 429;
-    private static final int MAX_SOLICITUDES = 10;
-    private static final Duration VENTANA = Duration.ofMinutes(1);
-    /** Cota de memoria: nº máximo de IPs rastreadas a la vez. */
-    private static final int MAX_IPS = 10_000;
+    private static final String MENSAJE = "Demasiadas solicitudes. Espera un momento e inténtalo de nuevo.";
+    private static final String PREFIJO_API = "/api/";
+    private static final String RUTA_WEBHOOK_STRIPE = "/api/pagos/stripe/webhook";
+    /** Cota de memoria: nº máximo de claves (IPs o usuarios) rastreadas a la vez por límite. */
+    private static final int MAX_CLAVES = 10_000;
+    /** Mínimo entre dos barridos de ventanas vencidas, para que un tope lleno no cueste O(n) por petición. */
+    private static final Duration ENTRE_BARRIDOS = Duration.ofSeconds(5);
 
     private record Contador(Instant inicioVentana, int conteo) {
     }
 
-    private final Map<String, Contador> contadores = new ConcurrentHashMap<>();
+    /** Resultado de contar una petición: ¿pasa? y, si no, cuánto falta para que acabe la ventana. */
+    private record Veredicto(boolean excedido, long segundosRestantes) {
+    }
+
+    private final Map<String, Contador> authPorIp = new ConcurrentHashMap<>();
+    private final Map<String, Contador> generalPorIp = new ConcurrentHashMap<>();
+    private final Map<String, Contador> porUsuario = new ConcurrentHashMap<>();
+    private volatile Instant ultimoBarrido = Instant.EPOCH;
+
+    private final ResolutorIpCliente resolutorIp;
+    private final RespuestaErrorJson respuestaErrorJson;
+    private final int maxAuthPorIp;
+    private final int maxGeneralPorIp;
+    private final int maxPorUsuario;
+    private final Duration ventana;
+    private final Clock reloj;
+
+    @Autowired
+    public RateLimitingFilter(ResolutorIpCliente resolutorIp,
+                              RespuestaErrorJson respuestaErrorJson,
+                              @Value("${app.rate-limit.auth-por-ip:10}") int maxAuthPorIp,
+                              @Value("${app.rate-limit.general-por-ip:300}") int maxGeneralPorIp,
+                              @Value("${app.rate-limit.por-usuario:120}") int maxPorUsuario,
+                              @Value("${app.rate-limit.ventana-segundos:60}") long ventanaSegundos) {
+        this(resolutorIp, respuestaErrorJson, maxAuthPorIp, maxGeneralPorIp, maxPorUsuario,
+                Duration.ofSeconds(ventanaSegundos), Clock.systemUTC());
+    }
+
+    /** Para pruebas: permite fijar el reloj. */
+    RateLimitingFilter(ResolutorIpCliente resolutorIp, RespuestaErrorJson respuestaErrorJson,
+                       int maxAuthPorIp, int maxGeneralPorIp, int maxPorUsuario,
+                       Duration ventana, Clock reloj) {
+        this.resolutorIp = resolutorIp;
+        this.respuestaErrorJson = respuestaErrorJson;
+        this.maxAuthPorIp = maxAuthPorIp;
+        this.maxGeneralPorIp = maxGeneralPorIp;
+        this.maxPorUsuario = maxPorUsuario;
+        this.ventana = ventana;
+        this.reloj = reloj;
+    }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !request.getRequestURI().startsWith(RUTA_PROTEGIDA);
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+            return true; // preflight CORS: no lleva credenciales y el navegador no reintenta
+        }
+        String ruta = ruta(request);
+        return !ruta.startsWith(PREFIJO_API) || ruta.equals(RUTA_WEBHOOK_STRIPE);
     }
 
     @Override
@@ -49,32 +115,94 @@ public class RateLimitingFilter extends OncePerRequestFilter {
                                     FilterChain filterChain)
             throws ServletException, IOException {
 
-        if (excedeLimite(request.getRemoteAddr())) {
-            response.setStatus(SC_TOO_MANY_REQUESTS);
-            response.setContentType("text/plain;charset=UTF-8");
-            response.getWriter().write("Demasiadas solicitudes. Espera un momento e inténtalo de nuevo.");
+        String ip = resolutorIp.resolver(request);
+        Instant ahora = reloj.instant();
+        barrerSiHaceFalta(ahora);
+
+        Veredicto veredicto = null;
+        if (esAuthSensible(request)) {
+            veredicto = contar(authPorIp, ip, maxAuthPorIp, ahora);
+        }
+        if (veredicto == null || !veredicto.excedido()) {
+            veredicto = contar(generalPorIp, ip, maxGeneralPorIp, ahora);
+        }
+        String usuario = usuarioAutenticado();
+        if (!veredicto.excedido() && usuario != null) {
+            veredicto = contar(porUsuario, usuario, maxPorUsuario, ahora);
+        }
+
+        if (veredicto.excedido()) {
+            response.setHeader("Retry-After", String.valueOf(veredicto.segundosRestantes()));
+            respuestaErrorJson.escribir(request, response, HttpStatus.TOO_MANY_REQUESTS, MENSAJE);
             return;
         }
         filterChain.doFilter(request, response);
     }
 
-    private boolean excedeLimite(String ip) {
-        Instant ahora = Instant.now();
-        if (contadores.size() > MAX_IPS) {
-            contadores.values().removeIf(c -> ventanaExpirada(c, ahora));
+    /** POST login/registro y PUT password: los que se pueden usar para adivinar credenciales. */
+    private static boolean esAuthSensible(HttpServletRequest request) {
+        String metodo = request.getMethod();
+        String ruta = ruta(request);
+        while (ruta.length() > 1 && ruta.endsWith("/")) {
+            ruta = ruta.substring(0, ruta.length() - 1);
         }
+        return ("POST".equalsIgnoreCase(metodo)
+                && (ruta.equals("/api/auth/login") || ruta.equals("/api/auth/registro")))
+                || ("PUT".equalsIgnoreCase(metodo) && ruta.equals("/api/auth/password"));
+    }
 
-        Contador actualizado = contadores.compute(ip, (clave, actual) -> {
+    /**
+     * Ruta ya decodificada y normalizada por el contenedor (servletPath + pathInfo),
+     * no la URI cruda: {@code /api/auth/%6Cogin} llega a Spring como {@code /api/auth/login}
+     * y no debe escapar al límite estricto.
+     */
+    private static String ruta(HttpServletRequest request) {
+        String servlet = request.getServletPath();
+        String info = request.getPathInfo();
+        String ruta = (servlet == null ? "" : servlet) + (info == null ? "" : info);
+        return ruta.isEmpty() ? request.getRequestURI() : ruta;
+    }
+
+    /** Email del JWT validado por JwtAuthFilter, o null si la petición es anónima. */
+    private static String usuarioAutenticado() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            return null;
+        }
+        String nombre = auth.getName();
+        return nombre == null || nombre.isBlank() ? null : nombre.toLowerCase();
+    }
+
+    private Veredicto contar(Map<String, Contador> contadores, String clave, int maximo, Instant ahora) {
+        Contador actualizado = contadores.compute(clave, (k, actual) -> {
             if (actual == null || ventanaExpirada(actual, ahora)) {
                 return new Contador(ahora, 1);
             }
             return new Contador(actual.inicioVentana(), actual.conteo() + 1);
         });
-
-        return actualizado.conteo() > MAX_SOLICITUDES;
+        if (actualizado.conteo() <= maximo) {
+            return new Veredicto(false, 0);
+        }
+        long restantes = Duration.between(ahora, actualizado.inicioVentana().plus(ventana)).toSeconds() + 1;
+        return new Veredicto(true, Math.max(1, restantes));
     }
 
-    private static boolean ventanaExpirada(Contador contador, Instant ahora) {
-        return contador.inicioVentana().plus(VENTANA).isBefore(ahora);
+    /** Cota de memoria: al superar el tope, descarta las ventanas vencidas (como máximo cada 5 s). */
+    private void barrerSiHaceFalta(Instant ahora) {
+        if (authPorIp.size() <= MAX_CLAVES && generalPorIp.size() <= MAX_CLAVES
+                && porUsuario.size() <= MAX_CLAVES) {
+            return;
+        }
+        if (ultimoBarrido.plus(ENTRE_BARRIDOS).isAfter(ahora)) {
+            return;
+        }
+        ultimoBarrido = ahora;
+        for (Map<String, Contador> contadores : List.of(authPorIp, generalPorIp, porUsuario)) {
+            contadores.values().removeIf(c -> ventanaExpirada(c, ahora));
+        }
+    }
+
+    private boolean ventanaExpirada(Contador contador, Instant ahora) {
+        return contador.inicioVentana().plus(ventana).isBefore(ahora);
     }
 }

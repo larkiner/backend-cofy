@@ -37,10 +37,14 @@ public class AuthController {
         return sesionService.login(request);
     }
 
-    /** Revoca el token actual: deja de servir aunque no haya expirado. */
+    /**
+     * Revoca el token actual: deja de servir aunque no haya expirado. Exige
+     * autenticación en SecurityConfig (sin token => 401 antes de llegar aquí);
+     * el header es opcional a nivel de Spring para no devolver 400 por su ausencia.
+     */
     @PostMapping("/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void logout(@RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
+    public void logout(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         sesionService.cerrarSesion(authorization);
     }
 
