@@ -1,5 +1,7 @@
 package com.cafeteria.api.interno.pedido;
 
+import com.cafeteria.api.interno.pedido.dto.ItemTablero;
+import com.cafeteria.api.interno.pedido.dto.PedidoTableroResponse;
 import com.cafeteria.api.interno.trabajador.ResolutorTrabajador;
 import com.cafeteria.api.pedido.EstadoPedido;
 import lombok.RequiredArgsConstructor;
@@ -11,7 +13,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Tablero de pedidos del personal. Las reglas de paso entre estados (qué
@@ -24,13 +29,47 @@ public class PedidoInternoService {
 
     private final PedidoInternoRepository pedidoInternoRepository;
     private final PedidoEmpleadoVistaRepository pedidoEmpleadoVistaRepository;
+    private final DetalleTableroRepository detalleTableroRepository;
     private final ResolutorTrabajador resolutorTrabajador;
 
     /** Tope de filas del tablero: la tabla de pedidos crece sin límite y no se devuelve entera. */
     static final int MAX_FILAS_TABLERO = 500;
 
+    /** Máximo de ids por {@code IN} (Oracle admite 1000 expresiones). */
+    static final int LOTE_IDS = 1000;
+
+    /**
+     * Pedidos del tablero. Los que están en un estado activo (los que se preparan o se
+     * entregan) traen sus ítems, leídos en una sola consulta por lote; el resto, lista vacía.
+     */
     @Transactional(value = "empleadoTransactionManager", readOnly = true)
-    public List<PedidoEmpleadoVista> tablero(String estado, Long sucursalId) {
+    public List<PedidoTableroResponse> tablero(String estado, Long sucursalId) {
+        List<PedidoEmpleadoVista> filas = filasDelTablero(estado, sucursalId);
+
+        List<Long> idsActivos = filas.stream()
+                .filter(f -> EstadoPedido.de(f.getEstado()).map(EstadoPedido::sePuedeEntregar).orElse(false))
+                .map(PedidoEmpleadoVista::getPedidoId)
+                .toList();
+        Map<Long, List<ItemTablero>> itemsPorPedido = itemsDe(idsActivos);
+
+        return filas.stream()
+                .map(f -> PedidoTableroResponse.de(f, itemsPorPedido.getOrDefault(f.getPedidoId(), List.of())))
+                .toList();
+    }
+
+    private Map<Long, List<ItemTablero>> itemsDe(List<Long> ids) {
+        Map<Long, List<ItemTablero>> porPedido = new HashMap<>();
+        for (int desde = 0; desde < ids.size(); desde += LOTE_IDS) {
+            List<Long> lote = new ArrayList<>(ids.subList(desde, Math.min(desde + LOTE_IDS, ids.size())));
+            for (LineaTablero linea : detalleTableroRepository.lineasDePedidos(lote)) {
+                porPedido.computeIfAbsent(linea.pedidoId(), k -> new ArrayList<>())
+                        .add(new ItemTablero(linea.producto(), linea.cantidad()));
+            }
+        }
+        return porPedido;
+    }
+
+    private List<PedidoEmpleadoVista> filasDelTablero(String estado, Long sucursalId) {
         Pageable limite = PageRequest.of(0, MAX_FILAS_TABLERO);
         if (sucursalId != null && estado != null) {
             return pedidoEmpleadoVistaRepository

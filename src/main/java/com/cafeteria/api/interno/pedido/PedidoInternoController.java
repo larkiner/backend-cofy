@@ -2,6 +2,7 @@ package com.cafeteria.api.interno.pedido;
 
 import com.cafeteria.api.interno.pedido.dto.CambioEstadoRequest;
 import com.cafeteria.api.interno.pedido.dto.EntregaRequest;
+import com.cafeteria.api.interno.pedido.dto.PedidoTableroResponse;
 import com.cafeteria.api.pedido.EstadoPedido;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;
@@ -32,7 +33,7 @@ public class PedidoInternoController {
     private final AlcanceSucursal alcanceSucursal;
 
     @GetMapping
-    public List<PedidoEmpleadoVista> tablero(
+    public List<PedidoTableroResponse> tablero(
             Authentication auth,
             @RequestParam(required = false)
             @Pattern(regexp = EstadoPedido.PATRON,

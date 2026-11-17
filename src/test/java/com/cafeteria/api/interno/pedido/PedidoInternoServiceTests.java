@@ -1,14 +1,19 @@
 package com.cafeteria.api.interno.pedido;
 
+import com.cafeteria.api.interno.pedido.dto.ItemTablero;
+import com.cafeteria.api.interno.pedido.dto.PedidoTableroResponse;
 import com.cafeteria.api.interno.trabajador.ResolutorTrabajador;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -19,8 +24,10 @@ class PedidoInternoServiceTests {
 
     private final PedidoInternoRepository repo = mock(PedidoInternoRepository.class);
     private final ResolutorTrabajador trabajador = mock(ResolutorTrabajador.class);
+    private final PedidoEmpleadoVistaRepository vista = mock(PedidoEmpleadoVistaRepository.class);
+    private final DetalleTableroRepository detalles = mock(DetalleTableroRepository.class);
     private final PedidoInternoService servicio = new PedidoInternoService(
-            repo, mock(PedidoEmpleadoVistaRepository.class), trabajador);
+            repo, vista, detalles, trabajador);
 
     private PedidoInterno pedidoEn(String estado) {
         PedidoInterno pedido = new PedidoInterno();
@@ -140,5 +147,76 @@ class PedidoInternoServiceTests {
         when(repo.findByCodigoRetiroForUpdate("ZZ")).thenReturn(Optional.empty());
 
         esperarEstado(() -> servicio.entregar("zz", "caja@ejemplo.com"), 404);
+    }
+
+    // ----------------------- tablero con ítems -----------------------
+
+    private static PedidoEmpleadoVista fila(long id, String estado) {
+        // La vista es de solo lectura (sin setters): se rellena por reflexión.
+        PedidoEmpleadoVista f = new PedidoEmpleadoVista();
+        org.springframework.test.util.ReflectionTestUtils.setField(f, "pedidoId", id);
+        org.springframework.test.util.ReflectionTestUtils.setField(f, "estado", estado);
+        return f;
+    }
+
+    @Test
+    void losPedidosActivosTraenSusItemsEnOrden() {
+        when(vista.findAllByOrderByFechaPedidoDesc(any())).thenReturn(List.of(
+                fila(1L, "PAGADO"), fila(2L, "EN_PREPARACION"), fila(3L, "LISTO")));
+        when(detalles.lineasDePedidos(anyCollection())).thenReturn(List.of(
+                new LineaTablero(1L, "Cappuccino", 2),
+                new LineaTablero(1L, "Pan de Bono", 1),
+                new LineaTablero(2L, "Tinto", 3),
+                new LineaTablero(3L, "Brownie", 1)));
+
+        List<PedidoTableroResponse> respuesta = servicio.tablero(null, null);
+
+        assertThat(respuesta).hasSize(3);
+        assertThat(respuesta.get(0).items()).containsExactly(
+                new ItemTablero("Cappuccino", 2), new ItemTablero("Pan de Bono", 1));
+        assertThat(respuesta.get(1).items()).containsExactly(new ItemTablero("Tinto", 3));
+        assertThat(respuesta.get(2).items()).containsExactly(new ItemTablero("Brownie", 1));
+    }
+
+    @Test
+    void losPedidosNoActivosTraenListaVaciaYSuIdNoVaEnLaConsulta() {
+        when(vista.findAllByOrderByFechaPedidoDesc(any())).thenReturn(List.of(
+                fila(1L, "PAGADO"), fila(2L, "ENTREGADO"), fila(3L, "CANCELADO"), fila(4L, "PENDIENTE_PAGO")));
+        when(detalles.lineasDePedidos(anyCollection()))
+                .thenReturn(List.of(new LineaTablero(1L, "Tinto", 1)));
+
+        List<PedidoTableroResponse> respuesta = servicio.tablero(null, null);
+
+        assertThat(respuesta.get(0).items()).hasSize(1);
+        assertThat(respuesta.get(1).items()).isEmpty();
+        assertThat(respuesta.get(2).items()).isEmpty();
+        assertThat(respuesta.get(3).items()).isEmpty();
+        org.mockito.ArgumentCaptor<java.util.Collection<Long>> ids =
+                org.mockito.ArgumentCaptor.forClass(java.util.Collection.class);
+        verify(detalles).lineasDePedidos(ids.capture());
+        assertThat(ids.getValue()).containsExactly(1L);
+    }
+
+    @Test
+    void sinPedidosActivosNoSeConsultanLasLineas() {
+        when(vista.findByEstadoOrderByFechaPedidoAsc(eq("ENTREGADO"), any())).thenReturn(List.of(
+                fila(5L, "ENTREGADO"), fila(6L, "ENTREGADO")));
+
+        List<PedidoTableroResponse> respuesta = servicio.tablero("ENTREGADO", null);
+
+        assertThat(respuesta).hasSize(2);
+        verify(detalles, never()).lineasDePedidos(anyCollection());
+    }
+
+    @Test
+    void elTableroConservaElOrdenDeLasFilas() {
+        when(vista.findByEstadoOrderByFechaPedidoAsc(eq("PAGADO"), any())).thenReturn(List.of(
+                fila(9L, "PAGADO"), fila(4L, "PAGADO"), fila(7L, "PAGADO")));
+        when(detalles.lineasDePedidos(anyCollection())).thenReturn(List.of());
+
+        List<PedidoTableroResponse> respuesta = servicio.tablero("PAGADO", null);
+
+        assertThat(respuesta).extracting(PedidoTableroResponse::pedidoId).containsExactly(9L, 4L, 7L);
+        assertThat(respuesta).allSatisfy(r -> assertThat(r.items()).isEmpty());
     }
 }

@@ -63,7 +63,8 @@ class AlcanceSucursalTests {
 
     private final PedidoInternoRepository repo = mock(PedidoInternoRepository.class);
     private final PedidoEmpleadoVistaRepository vista = mock(PedidoEmpleadoVistaRepository.class);
-    private final PedidoInternoService servicio = new PedidoInternoService(repo, vista, trabajador);
+    private final PedidoInternoService servicio = new PedidoInternoService(
+            repo, vista, mock(DetalleTableroRepository.class), trabajador);
 
     private PedidoInterno pedidoDeSucursal(long sucursal, String estado) {
         PedidoInterno p = new PedidoInterno();
