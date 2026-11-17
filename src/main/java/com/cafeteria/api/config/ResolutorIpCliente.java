@@ -69,6 +69,26 @@ public class ResolutorIpCliente {
         this.proxiesConfiables = List.copyOf(redes);
     }
 
+    /**
+     * Clave con la que se cuenta al cliente en los límites de peticiones: su IP, pero con
+     * las IPv6 agrupadas por /64 (un cliente IPv6 recibe un /64 completo y rotaría de
+     * dirección en cada petición para esquivar el límite, además de llenar la memoria).
+     */
+    public String claveDeLimite(HttpServletRequest request) {
+        return agruparIpv6(resolver(request));
+    }
+
+    /** IPv6 -> "v6/64:" + sus 4 primeros grupos; cualquier otra cosa (IPv4, texto) queda igual. */
+    static String agruparIpv6(String ip) {
+        InetAddress direccion = parsearIp(ip);
+        if (direccion == null || direccion.getAddress().length != 16) {
+            return ip;
+        }
+        byte[] b = direccion.getAddress();
+        return String.format("v6/64:%02x%02x:%02x%02x:%02x%02x:%02x%02x",
+                b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+    }
+
     /** IP del cliente de esta petición (en forma canónica de Java), o su {@code getRemoteAddr()} tal cual. */
     public String resolver(HttpServletRequest request) {
         return resolver(request.getRemoteAddr(), cabeceraXff(request));

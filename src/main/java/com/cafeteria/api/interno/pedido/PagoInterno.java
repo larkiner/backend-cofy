@@ -4,6 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import com.cafeteria.api.pedido.EstadoPago;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -44,4 +45,18 @@ public class PagoInterno {
 
     @Column(name = "FECHA_PAGO", updatable = false)
     private LocalDateTime fechaPago;
+
+    /** Solo un pago PENDIENTE puede aprobarse o rechazarse. */
+    public boolean estaPendiente() {
+        return EstadoPago.PENDIENTE.es(estado);
+    }
+
+    /** Aprueba el pago (la BD, por trigger, genera entonces el código de retiro). */
+    public void aprobar() {
+        estado = EstadoPago.APROBADO.name();
+    }
+
+    public void rechazar() {
+        estado = EstadoPago.RECHAZADO.name();
+    }
 }

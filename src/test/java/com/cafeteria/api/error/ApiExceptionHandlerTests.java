@@ -274,7 +274,7 @@ class ApiExceptionHandlerTests {
     void elTableroRechazaUnEstadoInventadoYUnaSucursalNegativa() throws Exception {
         PedidoInternoService servicio = mock(PedidoInternoService.class);
         when(servicio.tablero("PAGADO", null)).thenReturn(List.of());
-        MockMvc real = mvc(new PedidoInternoController(servicio));
+        MockMvc real = mvc(new PedidoInternoController(servicio, org.mockito.Mockito.mock(com.cafeteria.api.interno.pedido.AlcanceSucursal.class)));
 
         real.perform(get("/api/interno/pedidos").param("estado", "PAGADO"))
                 .andExpect(status().isOk());
@@ -293,7 +293,7 @@ class ApiExceptionHandlerTests {
     @Test
     void elCuerpoYElIdDelControllerRealSeValidanJuntos() throws Exception {
         PedidoInternoService servicio = mock(PedidoInternoService.class);
-        MockMvc real = mvc(new PedidoInternoController(servicio));
+        MockMvc real = mvc(new PedidoInternoController(servicio, org.mockito.Mockito.mock(com.cafeteria.api.interno.pedido.AlcanceSucursal.class)));
 
         real.perform(put("/api/interno/pedidos/0/estado").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"estado\": \"LISTO\"}"))

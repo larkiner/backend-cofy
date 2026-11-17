@@ -1,11 +1,13 @@
 package com.cafeteria.api.interno.trabajador;
 
+import com.cafeteria.api.auth.CorreoElectronico;
 import com.cafeteria.api.auth.CredencialService;
 import com.cafeteria.api.auth.PoliticaPassword;
 import com.cafeteria.api.interno.sucursal.SucursalInternaRepository;
 import com.cafeteria.api.interno.trabajador.dto.CrearTrabajadorRequest;
 import com.cafeteria.api.interno.trabajador.dto.TrabajadorCreadoResponse;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -27,7 +29,7 @@ public class TrabajadorAdminService {
     private final PasswordEncoder passwordEncoder;
 
     public TrabajadorCreadoResponse crear(CrearTrabajadorRequest request) {
-        String email = request.email().trim().toLowerCase();
+        String email = CorreoElectronico.normalizar(request.email());
 
         // Misma política de contraseñas que el registro público (hallazgo SEG-13):
         // rechaza claves triviales y las de más de 72 bytes (límite de bcrypt).
@@ -49,7 +51,13 @@ public class TrabajadorAdminService {
         trabajador.setPasswordHash(passwordEncoder.encode(request.password()));
         trabajador.setRol(request.rol());
         trabajador.setSucursalId(request.sucursalId());
-        trabajadorRepository.save(trabajador);
+        try {
+            trabajadorRepository.save(trabajador);
+        } catch (DataIntegrityViolationException e) {
+            // Alta simultánea del mismo correo: lo decide el índice único UQ_TRABAJADORES_EMAIL_UPPER.
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Ya existe una cuenta con ese email", e);
+        }
 
         return new TrabajadorCreadoResponse(
                 trabajador.getId(), trabajador.getNombre(),

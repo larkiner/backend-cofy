@@ -27,6 +27,7 @@ import java.util.List;
 public class ProductoAdminController {
 
     private final ProductoAdminService productoAdminService;
+    private final CategoriaAdminService categoriaAdminService;
 
     // ----------------------- PRODUCTOS -----------------------
 
@@ -52,12 +53,12 @@ public class ProductoAdminController {
 
     @GetMapping("/categorias")
     public List<Categoria> listarCategorias() {
-        return productoAdminService.listarCategorias();
+        return categoriaAdminService.listarCategorias();
     }
 
     @PostMapping("/categorias")
     @ResponseStatus(HttpStatus.CREATED)
     public Categoria crearCategoria(@Valid @RequestBody CategoriaRequest request) {
-        return productoAdminService.crearCategoria(request);
+        return categoriaAdminService.crearCategoria(request);
     }
 }

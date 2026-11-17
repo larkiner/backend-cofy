@@ -143,9 +143,14 @@ public class SecurityConfig {
         return registro;
     }
 
-    /** BCrypt: mismo algoritmo con el que se guardan los password_hash. */
+    /**
+     * BCrypt: mismo algoritmo con el que se guardan los password_hash. Es {@code static}
+     * a propósito: el JwtAuthFilter (que esta configuración necesita para armar la cadena)
+     * depende de servicios que usan el PasswordEncoder; si el bean fuera de instancia, crearlo
+     * exigiría esta misma configuración, que aún se está creando (ciclo, la API no arranca).
+     */
     @Bean
-    public PasswordEncoder passwordEncoder() {
+    public static PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
     }
 

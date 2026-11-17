@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * instancias o durabilidad tras reinicio, mover a un store compartido.
  */
 @Service
-public class InvalidacionSesionService {
+public class InvalidacionSesionService implements InvalidacionSesiones {
 
     private final Map<String, Instant> invalidadosDesde = new ConcurrentHashMap<>();
     private final Duration vidaToken;
@@ -30,6 +30,7 @@ public class InvalidacionSesionService {
     }
 
     /** Marca inválido todo token del usuario emitido hasta este momento. */
+    @Override
     public void invalidarSesionesDe(String email) {
         limpiarObsoletos();
         // El 'iat' del JWT tiene resolución de segundos; truncamos el corte
@@ -38,6 +39,7 @@ public class InvalidacionSesionService {
     }
 
     /** ¿El token (por su 'issued at') es anterior a la última invalidación? */
+    @Override
     public boolean tokenInvalidado(String email, Date emitidoEn) {
         if (emitidoEn == null) {
             return false;
@@ -53,6 +55,6 @@ public class InvalidacionSesionService {
     }
 
     private static String normalizar(String email) {
-        return email == null ? "" : email.trim().toLowerCase();
+        return CorreoElectronico.normalizar(email);
     }
 }

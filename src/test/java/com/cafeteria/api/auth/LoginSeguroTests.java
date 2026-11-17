@@ -1,10 +1,11 @@
 package com.cafeteria.api.auth;
 
-import com.cafeteria.api.auth.CredencialService.Credenciales;
 import com.cafeteria.api.auth.dto.AuthResponse;
 import com.cafeteria.api.auth.dto.LoginRequest;
 import com.cafeteria.api.cliente.ClienteAuthRepository;
+import com.cafeteria.api.cliente.ClienteRepository;
 import com.cafeteria.api.interno.trabajador.TrabajadorAuthRepository;
+import com.cafeteria.api.interno.trabajador.TrabajadorRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -13,6 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,7 +35,10 @@ class LoginSeguroTests {
     private final PasswordEncoder encoder = spy(new BCryptPasswordEncoder(4));
     private final ClienteAuthRepository clientes = mock(ClienteAuthRepository.class);
     private final TrabajadorAuthRepository trabajadores = mock(TrabajadorAuthRepository.class);
-    private final CredencialService credenciales = new CredencialService(clientes, trabajadores, encoder);
+    private final CredencialService credenciales = new CredencialService(
+            List.of(new OrigenCuentaCliente(clientes, mock(ClienteRepository.class)),
+                    new OrigenCuentaTrabajador(trabajadores, mock(TrabajadorRepository.class))),
+            encoder);
     private final JwtService jwt = new JwtService("clave-de-prueba-de-al-menos-32-bytes-ok!", 3_600_000);
     private final IntentosLoginService intentos =
             new IntentosLoginService(5, Duration.ofMinutes(15), Clock.systemUTC());
@@ -44,7 +49,8 @@ class LoginSeguroTests {
     private static final String MULTIBYTE_LARGA = "á".repeat(40);
 
     private Credenciales cuentaDeAna() {
-        return new Credenciales(1L, "ana@ejemplo.com", encoder.encode("Clave-Segura-9"), "ACTIVO", "CLIENTE");
+        return new Credenciales(1L, "ana@ejemplo.com", encoder.encode("Clave-Segura-9"), "ACTIVO", "CLIENTE",
+                OrigenCuentaCliente.IDENTIFICADOR);
     }
 
     // ---------------------------- 72 bytes ----------------------------

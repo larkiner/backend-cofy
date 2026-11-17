@@ -31,6 +31,7 @@ import java.util.List;
 public class PedidoController {
 
     private final PedidoService pedidoService;
+    private final PagoPedidoService pagoPedidoService;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -61,20 +62,21 @@ public class PedidoController {
     public void pagar(Authentication auth,
                       @PathVariable @Positive(message = "El identificador no es válido") Long id,
                       @Valid @RequestBody PagoRequest request) {
-        pedidoService.pagar(auth.getName(), id, request.metodo());
+        pagoPedidoService.pagar(auth.getName(), id, request.metodo());
     }
 
     /** Crea o recupera el PaymentIntent asociado al pedido del cliente. */
     @PostMapping("/{id}/pago/stripe")
     public StripePaymentIntentResponse iniciarPagoStripe(
             Authentication auth, @PathVariable @Positive(message = "El identificador no es válido") Long id) {
-        return pedidoService.iniciarPagoStripe(auth.getName(), id);
+        CobroOnline cobro = pagoPedidoService.iniciarPagoEnLinea(auth.getName(), id);
+        return new StripePaymentIntentResponse(cobro.secretoCliente(), cobro.referencia());
     }
 
     /** Simula la confirmación de la pasarela: devuelve el pedido con su código. */
     @PostMapping("/{id}/pago/confirmar")
     public PedidoClienteVista confirmarPago(
             Authentication auth, @PathVariable @Positive(message = "El identificador no es válido") Long id) {
-        return pedidoService.confirmarPago(auth.getName(), id);
+        return pagoPedidoService.confirmarPago(auth.getName(), id);
     }
 }

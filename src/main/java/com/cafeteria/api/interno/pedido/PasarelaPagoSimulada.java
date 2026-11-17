@@ -30,12 +30,12 @@ public class PasarelaPagoSimulada implements PasarelaPago {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
                         "El pedido no tiene un pago registrado"));
 
-        if (!"PENDIENTE".equals(pago.getEstado())) {
+        if (!pago.estaPendiente()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "El pago ya fue procesado (estado: " + pago.getEstado() + ")");
         }
 
-        pago.setEstado("APROBADO");
+        pago.aprobar();
         pago.setReferenciaTransaccion("SIM-" + UUID.randomUUID());
         pagoInternoRepository.save(pago);
     }

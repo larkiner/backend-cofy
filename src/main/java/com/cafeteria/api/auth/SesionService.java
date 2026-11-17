@@ -1,6 +1,5 @@
 package com.cafeteria.api.auth;
 
-import com.cafeteria.api.auth.CredencialService.Credenciales;
 import com.cafeteria.api.auth.dto.AuthResponse;
 import com.cafeteria.api.auth.dto.LoginRequest;
 import io.jsonwebtoken.Claims;
@@ -25,8 +24,8 @@ public class SesionService {
 
     private final CredencialService credencialService;
     private final JwtService jwtService;
-    private final TokenBlacklistService tokenBlacklistService;
-    private final IntentosLoginService intentosLoginService;
+    private final RevocacionTokens tokenBlacklistService;
+    private final ControlIntentosLogin intentosLoginService;
 
     public AuthResponse login(LoginRequest request) {
         String email = request.email().trim();

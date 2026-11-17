@@ -1,7 +1,6 @@
 package com.cafeteria.api.interno.producto;
 
 import com.cafeteria.api.config.CacheConfig;
-import com.cafeteria.api.interno.producto.dto.CategoriaRequest;
 import com.cafeteria.api.interno.producto.dto.ProductoRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
@@ -12,7 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
-/** Gestión del inventario: solo la usa el rol ADMIN (ver SecurityConfig). */
+/** Gestión de productos del inventario: solo la usa el rol ADMIN (ver SecurityConfig). Las categorías: {@link CategoriaAdminService}. */
 @Service
 @RequiredArgsConstructor
 public class ProductoAdminService {
@@ -49,25 +48,6 @@ public class ProductoAdminService {
 
         aplicar(producto, request);
         return productoRepository.save(producto);
-    }
-
-    // ----------------------- CATEGORÍAS ----------------------
-
-    @Transactional(value = "empleadoTransactionManager", readOnly = true)
-    public List<Categoria> listarCategorias() {
-        return categoriaRepository.findAllByOrderByNombreAsc();
-    }
-
-    @Transactional("empleadoTransactionManager")
-    public Categoria crearCategoria(CategoriaRequest request) {
-        if (categoriaRepository.existsByNombreIgnoreCase(request.nombre().trim())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Ya existe una categoría con ese nombre");
-        }
-        Categoria categoria = new Categoria();
-        categoria.setNombre(request.nombre().trim());
-        categoria.setDescripcion(request.descripcion());
-        return categoriaRepository.save(categoria);
     }
 
     // ----------------------------------------------------------

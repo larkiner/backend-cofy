@@ -12,7 +12,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -22,14 +21,12 @@ import java.util.List;
 @RequiredArgsConstructor
 public class TrabajadorController {
 
-    private final TrabajadorPerfilRepository trabajadorPerfilRepository;
+    private final TrabajadorConsultaService trabajadorConsultaService;
     private final TrabajadorAdminService trabajadorAdminService;
 
     @GetMapping("/me")
     public TrabajadorPerfil miPerfil(Authentication authentication) {
-        return trabajadorPerfilRepository.findByEmailIgnoreCase(authentication.getName())
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Perfil no encontrado"));
+        return trabajadorConsultaService.miPerfil(authentication.getName());
     }
 
     /**
@@ -38,7 +35,7 @@ public class TrabajadorController {
      */
     @GetMapping("/trabajadores")
     public List<TrabajadorPerfil> listar() {
-        return trabajadorPerfilRepository.findAllByOrderByNombreAsc();
+        return trabajadorConsultaService.listar();
     }
 
     /** Alta de personal: SOLO ADMIN (restricción en SecurityConfig). */

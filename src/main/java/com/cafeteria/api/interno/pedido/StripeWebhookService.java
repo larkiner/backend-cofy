@@ -16,6 +16,9 @@ import org.springframework.web.server.ResponseStatusException;
 @RequiredArgsConstructor
 public class StripeWebhookService {
 
+    private static final String EVENTO_EXITOSO = "payment_intent.succeeded";
+    private static final String EVENTO_FALLIDO = "payment_intent.payment_failed";
+
     private final PagoInternoRepository pagoInternoRepository;
 
     @Value("${app.stripe.webhook-secret:}")
@@ -33,8 +36,7 @@ public class StripeWebhookService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Firma de Stripe inválida", ex);
         }
 
-        if (!"payment_intent.succeeded".equals(evento.getType())
-                && !"payment_intent.payment_failed".equals(evento.getType())) {
+        if (!EVENTO_EXITOSO.equals(evento.getType()) && !EVENTO_FALLIDO.equals(evento.getType())) {
             return;
         }
         Object objeto = evento.getDataObjectDeserializer().getObject().orElse(null);
@@ -45,11 +47,14 @@ public class StripeWebhookService {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Pago de Stripe no encontrado"));
 
-        if ("payment_intent.succeeded".equals(evento.getType()) && "PENDIENTE".equals(pago.getEstado())) {
-            pago.setEstado("APROBADO");
-        }
-        if ("payment_intent.payment_failed".equals(evento.getType()) && "PENDIENTE".equals(pago.getEstado())) {
-            pago.setEstado("RECHAZADO");
+        // Solo un pago PENDIENTE cambia: Stripe reintenta los avisos y el
+        // mismo evento puede llegar más de una vez.
+        if (pago.estaPendiente()) {
+            if (EVENTO_EXITOSO.equals(evento.getType())) {
+                pago.aprobar();
+            } else {
+                pago.rechazar();
+            }
         }
     }
 }

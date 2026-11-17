@@ -29,8 +29,9 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private static final String BEARER = "Bearer ";
 
     private final JwtService jwtService;
-    private final TokenBlacklistService tokenBlacklistService;
-    private final InvalidacionSesionService invalidacionSesionService;
+    private final RevocacionTokens tokenBlacklistService;
+    private final InvalidacionSesiones invalidacionSesionService;
+    private final VigenciaCuenta vigenciaCuenta;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
@@ -53,6 +54,10 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
                 if (invalidacionSesionService.tokenInvalidado(email, claims.getIssuedAt())) {
                     throw new JwtException("Token invalidado (cambio de contraseña)");
+                }
+
+                if (!vigenciaCuenta.vigente(email, rol)) {
+                    throw new JwtException("La cuenta ya no está activa o cambió de rol");
                 }
 
                 var authentication = new UsernamePasswordAuthenticationToken(

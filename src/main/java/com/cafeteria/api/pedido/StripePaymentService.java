@@ -1,34 +1,31 @@
 package com.cafeteria.api.pedido;
 
-import com.cafeteria.api.cliente.ClienteAuthRepository;
-import com.cafeteria.api.pedido.dto.StripePaymentIntentResponse;
 import com.stripe.StripeClient;
 import com.stripe.exception.StripeException;
 import com.stripe.model.PaymentIntent;
 import com.stripe.net.RequestOptions;
 import com.stripe.param.PaymentIntentCreateParams;
-import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.List;
+import java.util.Optional;
 
-/** Crea un PaymentIntent por pedido; la aprobación final llega por webhook. */
+/**
+ * Implementación de {@link PasarelaCobroOnline} con Stripe: crea un
+ * PaymentIntent por pedido; la aprobación final llega por webhook.
+ *
+ * Solo habla con Stripe. Las reglas del negocio y la fila de PAGOS viven en
+ * {@link PagoPedidoService}. Sin acceso a BD ni transacciones: la llamada HTTP a
+ * Stripe no debe retener una conexión del pool.
+ */
 @Service
-@RequiredArgsConstructor
-public class StripePaymentService {
+public class StripePaymentService implements PasarelaCobroOnline {
 
     private static final String PREFIJO_INTENT = "pi_";
-
-    private final PedidoClienteVistaRepository pedidoClienteVistaRepository;
-    private final ClienteAuthRepository clienteAuthRepository;
-    private final PagoRepository pagoRepository;
 
     @Value("${app.stripe.secret-key:}")
     private String stripeSecretKey;
@@ -36,89 +33,54 @@ public class StripePaymentService {
     @Value("${app.stripe.currency:cop}")
     private String currency;
 
-    @Transactional("clienteTransactionManager")
-    public StripePaymentIntentResponse crearIntent(String emailCliente, Long pedidoId) {
-        validarConfiguracion();
-        PedidoClienteVista pedido = pedidoDelCliente(emailCliente, pedidoId);
-        if (!"PENDIENTE_PAGO".equals(pedido.getEstado())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "El pedido no está pendiente de pago (estado: " + pedido.getEstado() + ")");
-        }
+    /** Cliente de Stripe reutilizado entre llamadas (se crea al primer uso). */
+    private volatile StripeClient clienteStripe;
 
-        var pagoExistente = pagoRepository.findByPedidoId(pedidoId);
-        if (pagoExistente.isPresent()) {
-            String referencia = pagoExistente.get().getReferenciaTransaccion();
-            if (referencia == null || !referencia.startsWith(PREFIJO_INTENT)) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "El pedido ya tiene un pago registrado");
-            }
-            return recuperarIntent(referencia);
+    @Override
+    public void verificarDisponible() {
+        if (stripeSecretKey.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Los pagos con tarjeta no están configurados en este entorno");
         }
-
-        PaymentIntent intent = crearPaymentIntent(pedido, emailCliente);
-        Pago pago = new Pago();
-        pago.setPedidoId(pedidoId);
-        pago.setMetodoPago("TARJETA");
-        pago.setMonto(pedido.getTotal());
-        pago.setReferenciaTransaccion(intent.getId());
-
-        try {
-            pagoRepository.saveAndFlush(pago);
-        } catch (DataIntegrityViolationException ex) {
-            // Dos clics simultáneos usan la misma clave de idempotencia en
-            // Stripe. La fila única local decide cuál solicitud continúa.
-            Pago existente = pagoRepository.findByPedidoId(pedidoId)
-                    .orElseThrow(() -> ex);
-            return recuperarIntent(existente.getReferenciaTransaccion());
-        }
-        return respuesta(intent);
     }
 
-    private PaymentIntent crearPaymentIntent(PedidoClienteVista pedido, String emailCliente) {
+    @Override
+    public CobroOnline crearCobro(Long pedidoId, BigDecimal total, String emailCliente) {
+        verificarDisponible();
         try {
-            long monto = montoEnUnidadMenor(pedido.getTotal());
             var params = PaymentIntentCreateParams.builder()
-                    .setAmount(monto)
+                    .setAmount(montoEnUnidadMenor(total))
                     .setCurrency(currency.toLowerCase())
                     .setReceiptEmail(emailCliente)
                     .addPaymentMethodType("card")
-                    .putMetadata("pedido_id", pedido.getPedidoId().toString())
+                    .putMetadata("pedido_id", pedidoId.toString())
                     .build();
+            // La clave de idempotencia hace que dos clics simultáneos obtengan el
+            // mismo PaymentIntent en Stripe.
             var opciones = RequestOptions.builder()
-                    .setIdempotencyKey("pedido-" + pedido.getPedidoId() + "-stripe")
+                    .setIdempotencyKey("pedido-" + pedidoId + "-stripe")
                     .build();
-            return clienteStripe().paymentIntents().create(params, opciones);
+            return aCobro(clienteStripe().paymentIntents().create(params, opciones));
         } catch (StripeException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                     "No fue posible iniciar el pago con Stripe", ex);
         }
     }
 
-    private StripePaymentIntentResponse recuperarIntent(String paymentIntentId) {
-        if (paymentIntentId == null || !paymentIntentId.startsWith(PREFIJO_INTENT)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "El pedido no tiene un pago de Stripe reutilizable");
+    @Override
+    public Optional<CobroOnline> recuperarCobro(String referencia) {
+        // Una referencia que no es de un PaymentIntent (p. ej. "SIM-..." de la
+        // pasarela simulada) no es de Stripe y no se puede reutilizar.
+        if (referencia == null || !referencia.startsWith(PREFIJO_INTENT)) {
+            return Optional.empty();
         }
+        verificarDisponible();
         try {
-            return respuesta(clienteStripe().paymentIntents().retrieve(paymentIntentId));
+            return Optional.of(aCobro(clienteStripe().paymentIntents().retrieve(referencia)));
         } catch (StripeException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                     "No fue posible recuperar el pago de Stripe", ex);
         }
-    }
-
-    private PedidoClienteVista pedidoDelCliente(String email, Long pedidoId) {
-        PedidoClienteVista pedido = pedidoClienteVistaRepository.findById(pedidoId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Pedido no encontrado"));
-        Long clienteId = clienteAuthRepository.findByEmailIgnoreCase(email)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.UNAUTHORIZED, "Cliente no encontrado"))
-                .getId();
-        if (!clienteId.equals(pedido.getClienteId())) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Pedido no encontrado");
-        }
-        return pedido;
     }
 
     private static long montoEnUnidadMenor(BigDecimal total) {
@@ -132,17 +94,19 @@ public class StripePaymentService {
     }
 
     private StripeClient clienteStripe() {
-        return new StripeClient(stripeSecretKey);
-    }
-
-    private void validarConfiguracion() {
-        if (stripeSecretKey.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "Los pagos con tarjeta no están configurados en este entorno");
+        StripeClient actual = clienteStripe;
+        if (actual == null) {
+            synchronized (this) {
+                if (clienteStripe == null) {
+                    clienteStripe = new StripeClient(stripeSecretKey);
+                }
+                actual = clienteStripe;
+            }
         }
+        return actual;
     }
 
-    private static StripePaymentIntentResponse respuesta(PaymentIntent intent) {
-        return new StripePaymentIntentResponse(intent.getClientSecret(), intent.getId());
+    private static CobroOnline aCobro(PaymentIntent intent) {
+        return new CobroOnline(intent.getClientSecret(), intent.getId());
     }
 }

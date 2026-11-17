@@ -3,10 +3,10 @@ package com.cafeteria.api.pedido;
 /**
  * Abstracción de la pasarela de pagos (Inversión de Dependencias).
  *
- * {@link PedidoService} depende de esta interfaz, no de una pasarela
+ * {@link PagoPedidoService} depende de esta interfaz, no de una pasarela
  * concreta. Hoy la implementa {@code PasarelaPagoSimulada} (aprueba el
  * pago en el acto); en producción se puede sustituir por una que llame
- * a una pasarela real —o reaccione a su webhook— sin tocar PedidoService.
+ * a una pasarela real —o reaccione a su webhook— sin tocar PagoPedidoService.
  */
 public interface PasarelaPago {
 

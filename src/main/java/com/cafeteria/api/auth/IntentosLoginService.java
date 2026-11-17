@@ -30,7 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * esto a un almacén compartido.
  */
 @Service
-public class IntentosLoginService {
+public class IntentosLoginService implements ControlIntentosLogin {
 
     /** Cota de memoria: nº máximo de emails rastreados a la vez. */
     private static final int MAX_CLAVES = 10_000;
@@ -57,6 +57,7 @@ public class IntentosLoginService {
     }
 
     /** ¿La cuenta está bloqueada ahora mismo? Se consulta ANTES de verificar la contraseña. */
+    @Override
     public boolean bloqueado(String email) {
         Intentos actual = intentos.get(normalizar(email));
         return actual != null
@@ -65,6 +66,7 @@ public class IntentosLoginService {
     }
 
     /** Anota un fallo de contraseña (existiera o no la cuenta). */
+    @Override
     public void registrarFallo(String email) {
         Instant ahora = reloj.instant();
         String clave = normalizar(email);
@@ -83,6 +85,7 @@ public class IntentosLoginService {
     }
 
     /** Login correcto: se olvidan los fallos previos de esa cuenta. */
+    @Override
     public void limpiar(String email) {
         intentos.remove(normalizar(email));
     }

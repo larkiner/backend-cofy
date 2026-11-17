@@ -15,15 +15,12 @@ import java.util.List;
 @RequiredArgsConstructor
 public class MetricasController {
 
-    private final MetricaSucursalRepository metricaSucursalRepository;
+    private final MetricaService metricaService;
 
     @GetMapping
     public List<MetricaSucursal> metricas(
             @RequestParam(required = false)
             @Positive(message = "La sucursal no es válida") Long sucursalId) {
-        if (sucursalId != null) {
-            return metricaSucursalRepository.findBySucursalIdOrderByFechaDesc(sucursalId);
-        }
-        return metricaSucursalRepository.findAllByOrderByFechaDescSucursalIdAsc();
+        return metricaService.listar(sucursalId);
     }
 }

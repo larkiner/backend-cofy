@@ -7,8 +7,10 @@ import com.cafeteria.api.auth.JwtService;
 import com.cafeteria.api.auth.PasswordService;
 import com.cafeteria.api.auth.RegistroService;
 import com.cafeteria.api.auth.SesionService;
+import com.cafeteria.api.auth.VigenciaCuenta;
 import com.cafeteria.api.auth.TokenBlacklistService;
 import com.cafeteria.api.error.RespuestaErrorJson;
+import com.cafeteria.api.interno.pedido.AlcanceSucursal;
 import com.cafeteria.api.interno.pedido.PedidoInternoController;
 import com.cafeteria.api.interno.pedido.PedidoInternoService;
 import org.junit.jupiter.api.Test;
@@ -54,6 +56,14 @@ class SeguridadRateLimitMvcTests {
     @MockitoBean SesionService sesionService;
     @MockitoBean PasswordService passwordService;
     @MockitoBean PedidoInternoService pedidoInternoService;
+    @MockitoBean AlcanceSucursal alcanceSucursal;
+    @MockitoBean VigenciaCuenta vigenciaCuenta;
+
+    @org.junit.jupiter.api.BeforeEach
+    void cuentasVigentes() {
+        org.mockito.Mockito.when(vigenciaCuenta.vigente(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
+    }
 
     private MockHttpServletRequestBuilder login(String ipCliente) {
         // MockMvc llega desde 127.0.0.1 (proxy de confianza): se usa X-Forwarded-For

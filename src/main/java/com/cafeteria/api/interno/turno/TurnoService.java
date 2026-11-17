@@ -1,9 +1,10 @@
 package com.cafeteria.api.interno.turno;
 
-import com.cafeteria.api.interno.trabajador.TrabajadorAuthRepository;
+import com.cafeteria.api.interno.trabajador.ResolutorTrabajador;
 import com.cafeteria.api.interno.trabajador.TrabajadorRepository;
 import com.cafeteria.api.interno.turno.dto.TurnoRequest;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,16 +22,15 @@ public class TurnoService {
 
     private final TurnoRepository turnoRepository;
     private final TrabajadorRepository trabajadorRepository;
-    private final TrabajadorAuthRepository trabajadorAuthRepository;
+    private final ResolutorTrabajador resolutorTrabajador;
+
+    /** Tope de turnos devueltos en "mis turnos" (los más recientes). */
+    static final int MAX_TURNOS = 200;
 
     @Transactional(value = "empleadoTransactionManager", readOnly = true)
     public List<Turno> misTurnos(String emailTrabajador) {
-        Long trabajadorId = trabajadorAuthRepository
-                .findByEmailIgnoreCase(emailTrabajador)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.UNAUTHORIZED, "Trabajador no encontrado"))
-                .getId();
-        return turnoRepository.findByTrabajadorIdOrderByFechaDesc(trabajadorId);
+        return turnoRepository.findByTrabajadorIdOrderByFechaDesc(
+                resolutorTrabajador.idDe(emailTrabajador), PageRequest.of(0, MAX_TURNOS));
     }
 
     @Transactional("empleadoTransactionManager")

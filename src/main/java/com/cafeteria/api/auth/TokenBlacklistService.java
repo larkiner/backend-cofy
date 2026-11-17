@@ -18,15 +18,17 @@ import java.util.concurrent.ConcurrentHashMap;
  * reemplazar esto por un almacén compartido (p. ej. Redis).
  */
 @Service
-public class TokenBlacklistService {
+public class TokenBlacklistService implements RevocacionTokens {
 
     private final Map<String, Instant> revocados = new ConcurrentHashMap<>();
 
+    @Override
     public void revocar(String jti, Instant expiracion) {
         limpiarExpirados();
         revocados.put(jti, expiracion);
     }
 
+    @Override
     public boolean estaRevocado(String jti) {
         Instant expiracion = revocados.get(jti);
         if (expiracion == null) {

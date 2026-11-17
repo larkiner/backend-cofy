@@ -9,4 +9,7 @@ public interface TrabajadorAuthRepository extends JpaRepository<TrabajadorAuth, 
     Optional<TrabajadorAuth> findByEmailIgnoreCase(String email);
 
     boolean existsByEmailIgnoreCase(String email);
+
+    /** Ver {@code ClienteAuthRepository}: alias {@code <local>+etiqueta@dominio}. */
+    boolean existsByEmailStartingWithIgnoreCaseAndEmailEndingWithIgnoreCase(String prefijo, String sufijo);
 }

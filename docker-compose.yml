@@ -21,7 +21,10 @@ services:
     build: .
     image: cafeteria-api:latest
     ports:
-      - "${HOST_PORT:-8080}:${SERVER_PORT:-8080}"
+      # Solo en este PC (127.0.0.1): ngrok y las pruebas locales llegan por aqui; asi la API
+      # no queda abierta a la red local (SEG-07, y su X-Forwarded-For no se puede falsificar
+      # desde la LAN). Para publicarla en la red: BIND_ADDRESS=0.0.0.0 en .env.
+      - "${BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-8080}:${SERVER_PORT:-8080}"
     env_file:
       - path: .env
         required: false
