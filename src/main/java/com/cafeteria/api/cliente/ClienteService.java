@@ -1,6 +1,7 @@
 package com.cafeteria.api.cliente;
 
 import com.cafeteria.api.cliente.dto.ActualizarClienteRequest;
+import com.cafeteria.api.cliente.dto.PuntosResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -18,6 +19,7 @@ public class ClienteService {
 
     private final ClientePerfilRepository clientePerfilRepository;
     private final ClienteRepository clienteRepository;
+    private final ClientePuntosRepository clientePuntosRepository;
 
     @Transactional(value = "clienteTransactionManager", readOnly = true)
     public ClientePerfil miPerfil(String email) {
@@ -34,6 +36,15 @@ public class ClienteService {
         ClientePerfil perfil = buscarPerfil(email);
         clienteRepository.actualizarDatos(perfil.getId(), request.nombre().trim(), request.telefono());
         return buscarPerfil(email);
+    }
+
+    /** Saldo de puntos: solo se ganan comprando con sesión iniciada. */
+    @Transactional(value = "clienteTransactionManager", readOnly = true)
+    public PuntosResponse misPuntos(String email) {
+        ClientePuntos saldo = clientePuntosRepository.findByEmailIgnoreCase(email)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Perfil no encontrado"));
+        return new PuntosResponse(saldo.getPuntos() == null ? 0 : saldo.getPuntos());
     }
 
     private ClientePerfil buscarPerfil(String email) {

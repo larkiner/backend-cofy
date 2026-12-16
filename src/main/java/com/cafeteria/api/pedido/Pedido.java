@@ -18,6 +18,11 @@ import java.time.LocalDateTime;
  * Tabla PEDIDOS desde el lado del CLIENTE (INSERT + SELECT).
  * El estado inicial (PENDIENTE_PAGO), la fecha y el código de retiro
  * los pone la BD (defaults y trigger TRG_PAGOS_APROBADO).
+ *
+ * Un pedido de invitado (compra sin registro) deja CLIENTE_ID en NULL y
+ * guarda el contacto del comprador y el hash SHA-256 de su token de
+ * acceso (ver db/compra_invitado_y_puntos.sql). El token en claro nunca
+ * se guarda.
  */
 @Entity
 @Table(name = "PEDIDOS")
@@ -34,6 +39,18 @@ public class Pedido {
 
     @Column(name = "CLIENTE_ID")
     private Long clienteId;
+
+    @Column(name = "INVITADO_NOMBRE")
+    private String invitadoNombre;
+
+    @Column(name = "INVITADO_EMAIL")
+    private String invitadoEmail;
+
+    @Column(name = "INVITADO_TELEFONO")
+    private String invitadoTelefono;
+
+    @Column(name = "TOKEN_INVITADO_HASH")
+    private String tokenInvitadoHash;
 
     @Column(name = "SUCURSAL_ID")
     private Long sucursalId;

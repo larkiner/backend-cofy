@@ -18,6 +18,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * autenticación. Frena la fuerza bruta de credenciales y el intento de
  * adivinar las claves de invitación empleado/admin del registro.
  *
+ * También limita la CREACIÓN de pedidos de invitado (POST
+ * /api/pedidos-invitado), que es pública: sin esto cualquiera podría
+ * llenar la cola de pedidos pendientes. Cada grupo lleva su propio
+ * contador por IP, así un invitado no gasta el cupo del login.
+ *
  * En memoria a propósito, coherente con el resto del proyecto (una sola
  * instancia). Para varias instancias, sustituir por un contador
  * compartido (Redis) o un rate limiter en el gateway.
@@ -26,6 +31,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class RateLimitingFilter extends OncePerRequestFilter {
 
     private static final String RUTA_PROTEGIDA = "/api/auth/";
+    private static final String RUTA_PEDIDO_INVITADO = "/api/pedidos-invitado";
     /** 429 Too Many Requests (no está en las constantes del API servlet). */
     private static final int SC_TOO_MANY_REQUESTS = 429;
     private static final int MAX_SOLICITUDES = 10;
@@ -40,7 +46,20 @@ public class RateLimitingFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !request.getRequestURI().startsWith(RUTA_PROTEGIDA);
+        return grupo(request) == null;
+    }
+
+    /** Grupo de límite de la petición, o null si no se limita. */
+    private static String grupo(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        if (uri.startsWith(RUTA_PROTEGIDA)) {
+            return "auth";
+        }
+        if ("POST".equalsIgnoreCase(request.getMethod())
+                && (uri.equals(RUTA_PEDIDO_INVITADO) || uri.equals(RUTA_PEDIDO_INVITADO + "/"))) {
+            return "pedido-invitado";
+        }
+        return null;
     }
 
     @Override
@@ -49,7 +68,7 @@ public class RateLimitingFilter extends OncePerRequestFilter {
                                     FilterChain filterChain)
             throws ServletException, IOException {
 
-        if (excedeLimite(request.getRemoteAddr())) {
+        if (excedeLimite(grupo(request) + "|" + request.getRemoteAddr())) {
             response.setStatus(SC_TOO_MANY_REQUESTS);
             response.setContentType("text/plain;charset=UTF-8");
             response.getWriter().write("Demasiadas solicitudes. Espera un momento e inténtalo de nuevo.");
@@ -58,13 +77,13 @@ public class RateLimitingFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
-    private boolean excedeLimite(String ip) {
+    private boolean excedeLimite(String clave) {
         Instant ahora = Instant.now();
         if (contadores.size() > MAX_IPS) {
             contadores.values().removeIf(c -> ventanaExpirada(c, ahora));
         }
 
-        Contador actualizado = contadores.compute(ip, (clave, actual) -> {
+        Contador actualizado = contadores.compute(clave, (k, actual) -> {
             if (actual == null || ventanaExpirada(actual, ahora)) {
                 return new Contador(ahora, 1);
             }

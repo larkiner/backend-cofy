@@ -25,7 +25,8 @@ import java.util.List;
 /**
  * Matriz de autorización por rol (el rol viaja en el JWT):
  *
- *  PÚBLICO ......... menú, sucursales, registro y login
+ *  PÚBLICO ......... menú, sucursales, registro, login y compra sin
+ *                    registro (/api/pedidos-invitado, acceso por token)
  *  CLIENTE ......... su perfil, sus pedidos y pagos
  *  Personal ........ tablero de pedidos, entrega, su perfil y turnos
  *  SUPERVISOR/ADMIN  métricas y creación de turnos
@@ -76,6 +77,9 @@ public class SecurityConfig {
                 .requestMatchers("/error").permitAll()
                 .requestMatchers("/api/pagos/stripe/webhook").permitAll()
                 .requestMatchers("/api/menu/**", "/api/auth/**", "/api/sucursales/**").permitAll()
+                // Compra sin registro: pública, pero cada pedido solo se paga o
+                // consulta con su token (X-Pedido-Token). Ver PedidoInvitadoController.
+                .requestMatchers("/api/pedidos-invitado/**").permitAll()
                 // ---------- Clientes ----------
                 .requestMatchers("/api/clientes/**", "/api/pedidos/**").hasRole("CLIENTE")
                 // ---------- Solo ADMIN: inventario (y subida de las fotos de producto) ----------
