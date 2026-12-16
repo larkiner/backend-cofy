@@ -24,7 +24,9 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
 	compileOnly 'org.projectlombok:lombok'
 	developmentOnly 'org.springframework.boot:spring-boot-devtools'
+	// Drivers JDBC de los motores admitidos; el que se usa lo eligen DB_URL/DB_DRIVER.
 	runtimeOnly 'com.oracle.database.jdbc:ojdbc11'
+	runtimeOnly 'com.microsoft.sqlserver:mssql-jdbc'
 	implementation 'io.jsonwebtoken:jjwt-api:0.12.6'
 	implementation 'com.stripe:stripe-java:31.4.0'
 	runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.12.6'
