@@ -39,7 +39,18 @@ public class StripePaymentService {
     @Transactional("clienteTransactionManager")
     public StripePaymentIntentResponse crearIntent(String emailCliente, Long pedidoId) {
         validarConfiguracion();
-        PedidoClienteVista pedido = pedidoDelCliente(emailCliente, pedidoId);
+        return crearIntent(pedidoDelCliente(emailCliente, pedidoId), emailCliente);
+    }
+
+    /**
+     * Crea (o recupera) el PaymentIntent de un pedido cuya propiedad ya
+     * validó quien llama: el cliente autenticado o el invitado con su token.
+     * receiptEmail es a donde Stripe manda el recibo.
+     */
+    @Transactional("clienteTransactionManager")
+    public StripePaymentIntentResponse crearIntent(PedidoClienteVista pedido, String receiptEmail) {
+        validarConfiguracion();
+        Long pedidoId = pedido.getPedidoId();
         if (!"PENDIENTE_PAGO".equals(pedido.getEstado())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "El pedido no está pendiente de pago (estado: " + pedido.getEstado() + ")");
@@ -55,7 +66,7 @@ public class StripePaymentService {
             return recuperarIntent(referencia);
         }
 
-        PaymentIntent intent = crearPaymentIntent(pedido, emailCliente);
+        PaymentIntent intent = crearPaymentIntent(pedido, receiptEmail);
         Pago pago = new Pago();
         pago.setPedidoId(pedidoId);
         pago.setMetodoPago("TARJETA");
@@ -74,13 +85,13 @@ public class StripePaymentService {
         return respuesta(intent);
     }
 
-    private PaymentIntent crearPaymentIntent(PedidoClienteVista pedido, String emailCliente) {
+    private PaymentIntent crearPaymentIntent(PedidoClienteVista pedido, String receiptEmail) {
         try {
             long monto = montoEnUnidadMenor(pedido.getTotal());
             var params = PaymentIntentCreateParams.builder()
                     .setAmount(monto)
                     .setCurrency(currency.toLowerCase())
-                    .setReceiptEmail(emailCliente)
+                    .setReceiptEmail(receiptEmail)
                     .addPaymentMethodType("card")
                     .putMetadata("pedido_id", pedido.getPedidoId().toString())
                     .build();
