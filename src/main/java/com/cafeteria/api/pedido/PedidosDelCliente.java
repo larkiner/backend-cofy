@@ -30,7 +30,8 @@ public class PedidosDelCliente {
     public PedidoClienteVista pedidoDelCliente(String email, Long pedidoId) {
         PedidoClienteVista pedido = pedidoClienteVistaRepository.findById(pedidoId)
                 .orElseThrow(PedidosDelCliente::pedidoNoEncontrado);
-        if (!pedido.getClienteId().equals(clienteIdDe(email))) {
+        // En este orden: los pedidos de invitado y de mostrador tienen CLIENTE_ID NULL.
+        if (!clienteIdDe(email).equals(pedido.getClienteId())) {
             throw pedidoNoEncontrado(); // 404: no revelar pedidos ajenos
         }
         return pedido;

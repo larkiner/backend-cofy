@@ -27,7 +27,8 @@ import java.util.List;
 /**
  * Matriz de autorización por rol (el rol viaja en el JWT):
  *
- *  PÚBLICO ......... menú, sucursales, registro (POST) y login (POST)
+ *  PÚBLICO ......... menú, sucursales, registro (POST), login (POST) y compra
+ *                    sin registro (/api/pedidos-invitado, acceso por token)
  *  Autenticado ..... logout y cambio de contraseña (cualquier rol; sin token => 401)
  *  CLIENTE ......... su perfil, sus pedidos y pagos
  *  Personal ........ tablero de pedidos, entrega, su perfil y turnos
@@ -90,6 +91,9 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/auth/logout").authenticated()
                 .requestMatchers(HttpMethod.PUT, "/api/auth/password").authenticated()
                 .requestMatchers("/api/menu/**", "/api/sucursales/**").permitAll()
+                // Compra sin registro: pública, pero cada pedido solo se paga o
+                // consulta con su token (X-Pedido-Token). Ver PedidoInvitadoController.
+                .requestMatchers("/api/pedidos-invitado/**").permitAll()
                 // ---------- Clientes ----------
                 .requestMatchers("/api/clientes/**", "/api/pedidos/**").hasRole("CLIENTE")
                 // ---------- Solo ADMIN: inventario (y subida de las fotos de producto) ----------
@@ -167,7 +171,8 @@ public class SecurityConfig {
         config.setAllowedOrigins(OrigenesCors.validar(allowedOrigins));
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE"));
         config.setAllowedHeaders(List.of(
-                "Authorization", "Content-Type", "Accept", "ngrok-skip-browser-warning"));
+                "Authorization", "Content-Type", "Accept", "ngrok-skip-browser-warning",
+                "X-Pedido-Token"));
         config.setExposedHeaders(List.of("Retry-After"));
         config.setAllowCredentials(false);
         config.setMaxAge(3600L);

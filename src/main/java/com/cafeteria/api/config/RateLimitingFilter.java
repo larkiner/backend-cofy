@@ -31,6 +31,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *  b) General por IP: todo {@code /api/**} (300).
  *  c) General por usuario autenticado, por el email del JWT (120): un token no
  *     sirve para saturar la API aunque rote de IP.
+ *  d) Creación de pedidos de invitado por IP (10): es pública, y sin tope
+ *     cualquiera llenaría la cola de pedidos pendientes.
  *
  * La IP la resuelve {@link ResolutorIpCliente} (detrás de ngrok/Docker la IP del
  * socket es siempre la del proxy). El bloqueo por cuenta del login (emails con
@@ -68,6 +70,8 @@ public class RateLimitingFilter extends OncePerRequestFilter {
     private final Map<String, Contador> porUsuario = new ConcurrentHashMap<>();
     /** Altas de cuenta por IP (ventana larga, aparte de la de auth sensible). */
     private final Map<String, Contador> registroPorIp = new ConcurrentHashMap<>();
+    /** Creación de pedidos de invitado por IP (aparte: no gasta el cupo del login). */
+    private final Map<String, Contador> invitadoPorIp = new ConcurrentHashMap<>();
     private volatile Instant ultimoBarrido = Instant.EPOCH;
 
     private final ResolutorIpCliente resolutorIp;
@@ -146,6 +150,9 @@ public class RateLimitingFilter extends OncePerRequestFilter {
         if ((veredicto == null || !veredicto.excedido()) && esRegistro(request)) {
             veredicto = contar(registroPorIp, ip, maxRegistroPorIp, ahora, ventanaRegistro);
         }
+        if (veredicto == null && esPedidoInvitado(request)) {
+            veredicto = contar(invitadoPorIp, ip, maxAuthPorIp, ahora, ventana);
+        }
         if (veredicto == null || !veredicto.excedido()) {
             veredicto = contar(generalPorIp, ip, maxGeneralPorIp, ahora, ventana);
         }
@@ -168,6 +175,14 @@ public class RateLimitingFilter extends OncePerRequestFilter {
             ruta = ruta.substring(0, ruta.length() - 1);
         }
         return "POST".equalsIgnoreCase(request.getMethod()) && ruta.equals("/api/auth/registro");
+    }
+
+    private static boolean esPedidoInvitado(HttpServletRequest request) {
+        String ruta = ruta(request);
+        while (ruta.length() > 1 && ruta.endsWith("/")) {
+            ruta = ruta.substring(0, ruta.length() - 1);
+        }
+        return "POST".equalsIgnoreCase(request.getMethod()) && ruta.equals("/api/pedidos-invitado");
     }
 
     /** POST login/registro y PUT password: los que se pueden usar para adivinar credenciales. */
@@ -222,14 +237,15 @@ public class RateLimitingFilter extends OncePerRequestFilter {
     /** Cota de memoria: al superar el tope, descarta las ventanas vencidas (como máximo cada 5 s). */
     private void barrerSiHaceFalta(Instant ahora) {
         if (authPorIp.size() <= MAX_CLAVES && generalPorIp.size() <= MAX_CLAVES
-                && porUsuario.size() <= MAX_CLAVES && registroPorIp.size() <= MAX_CLAVES) {
+                && porUsuario.size() <= MAX_CLAVES && registroPorIp.size() <= MAX_CLAVES
+                && invitadoPorIp.size() <= MAX_CLAVES) {
             return;
         }
         if (ultimoBarrido.plus(ENTRE_BARRIDOS).isAfter(ahora)) {
             return;
         }
         ultimoBarrido = ahora;
-        for (Map<String, Contador> contadores : List.of(authPorIp, generalPorIp, porUsuario)) {
+        for (Map<String, Contador> contadores : List.of(authPorIp, generalPorIp, porUsuario, invitadoPorIp)) {
             contadores.values().removeIf(c -> ventanaExpirada(c, ahora, ventana));
         }
         registroPorIp.values().removeIf(c -> ventanaExpirada(c, ahora, ventanaRegistro));

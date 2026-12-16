@@ -39,7 +39,8 @@ class PedidoServiceSeguridadTests {
     private final SucursalActivaRepository sucursales = mock(SucursalActivaRepository.class);
     private final PedidosDelCliente delCliente = mock(PedidosDelCliente.class);
     private final PedidoService servicio = new PedidoService(pedidos, detalles,
-            mock(DetallePedidoVistaRepository.class), vistas, menu, sucursales, delCliente);
+            mock(DetallePedidoVistaRepository.class), vistas, menu, sucursales, delCliente,
+            mock(PedidosDelInvitado.class));
 
     private static CrearPedidoRequest pedidoDeUnProducto(int cantidad) {
         return new CrearPedidoRequest(1L, List.of(new ItemPedidoRequest(10L, cantidad)));

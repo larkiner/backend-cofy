@@ -38,7 +38,8 @@ class PagoPedidoServiceTests {
     private final PasarelaPago pasarelaPago = mock(PasarelaPago.class);
     private final PasarelaCobroOnline pasarela = mock(PasarelaCobroOnline.class);
     private final PagoPedidoService servicio =
-            new PagoPedidoService(pagos, vistas, delCliente, pasarelaPago, pasarela);
+            new PagoPedidoService(pagos, vistas, delCliente, mock(PedidosDelInvitado.class),
+                    pasarelaPago, pasarela);
 
     private PedidoClienteVista pedido(String estado) {
         PedidoClienteVista pedido = mock(PedidoClienteVista.class);

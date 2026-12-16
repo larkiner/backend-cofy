@@ -28,6 +28,7 @@ public class PagoPedidoService {
     private final PagoRepository pagoRepository;
     private final PedidoClienteVistaRepository pedidoClienteVistaRepository;
     private final PedidosDelCliente pedidosDelCliente;
+    private final PedidosDelInvitado pedidosDelInvitado;
     private final PasarelaPago pasarelaPago;
     private final PasarelaCobroOnline pasarelaCobroOnline;
 
@@ -42,8 +43,16 @@ public class PagoPedidoService {
     /** Registra el pago en línea del pedido (queda PENDIENTE). */
     @Transactional("clienteTransactionManager")
     public void pagar(String emailCliente, Long pedidoId, String metodo) {
-        PedidoClienteVista pedido = pedidosDelCliente.pedidoDelCliente(emailCliente, pedidoId);
+        registrarPago(pedidosDelCliente.pedidoDelCliente(emailCliente, pedidoId), pedidoId, metodo);
+    }
 
+    /** Igual que {@link #pagar}, para un pedido de invitado (acceso por token). */
+    @Transactional("clienteTransactionManager")
+    public void pagarInvitado(Long pedidoId, String token, String metodo) {
+        registrarPago(pedidosDelInvitado.pedidoDelInvitado(pedidoId, token).pedido(), pedidoId, metodo);
+    }
+
+    private void registrarPago(PedidoClienteVista pedido, Long pedidoId, String metodo) {
         exigirPendienteDePago(pedido);
         if (pagoRepository.existsByPedidoId(pedidoId)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -69,13 +78,26 @@ public class PagoPedidoService {
      * pasa el pedido a PAGADO; por eso se relee al final.
      */
     public PedidoClienteVista confirmarPago(String emailCliente, Long pedidoId) {
+        exigirSimulacion();
+        pedidosDelCliente.pedidoDelCliente(emailCliente, pedidoId); // valida propiedad
+        return aprobarYReleer(pedidoId);
+    }
+
+    /** Igual que {@link #confirmarPago}, para un pedido de invitado. */
+    public PedidoClienteVista confirmarPagoInvitado(Long pedidoId, String token) {
+        exigirSimulacion();
+        pedidosDelInvitado.pedidoDelInvitado(pedidoId, token); // valida el token
+        return aprobarYReleer(pedidoId);
+    }
+
+    private void exigirSimulacion() {
         if (!simulacionHabilitada) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "La confirmación de pago simulada está deshabilitada en este entorno");
         }
+    }
 
-        pedidosDelCliente.pedidoDelCliente(emailCliente, pedidoId); // valida propiedad
-
+    private PedidoClienteVista aprobarYReleer(Long pedidoId) {
         pasarelaPago.aprobarPago(pedidoId);
 
         // Releer: el trigger ya generó el código de retiro
@@ -96,6 +118,17 @@ public class PagoPedidoService {
     public CobroOnline iniciarPagoEnLinea(String emailCliente, Long pedidoId) {
         pasarelaCobroOnline.verificarDisponible();
         PedidoClienteVista pedido = pedidosDelCliente.pedidoDelCliente(emailCliente, pedidoId);
+        return cobrarEnLinea(pedido, pedidoId, emailCliente);
+    }
+
+    /** Igual que {@link #iniciarPagoEnLinea}; el recibo va al email del invitado. */
+    public CobroOnline iniciarPagoEnLineaInvitado(Long pedidoId, String token) {
+        pasarelaCobroOnline.verificarDisponible();
+        var invitado = pedidosDelInvitado.pedidoDelInvitado(pedidoId, token);
+        return cobrarEnLinea(invitado.pedido(), pedidoId, invitado.email());
+    }
+
+    private CobroOnline cobrarEnLinea(PedidoClienteVista pedido, Long pedidoId, String emailRecibo) {
         exigirPendienteDePago(pedido);
 
         Optional<Pago> existente = pagoRepository.findByPedidoId(pedidoId);
@@ -105,7 +138,7 @@ public class PagoPedidoService {
                             "El pedido ya tiene un pago registrado"));
         }
 
-        CobroOnline cobro = pasarelaCobroOnline.crearCobro(pedidoId, pedido.getTotal(), emailCliente);
+        CobroOnline cobro = pasarelaCobroOnline.crearCobro(pedidoId, pedido.getTotal(), emailRecibo);
         Pago pago = nuevoPago(pedidoId, METODO_TARJETA, pedido.getTotal());
         pago.setReferenciaTransaccion(cobro.referencia());
         try {

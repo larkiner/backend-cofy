@@ -3,9 +3,12 @@ package com.cafeteria.api.pedido;
 import com.cafeteria.api.menu.MenuItem;
 import com.cafeteria.api.menu.MenuRepository;
 import com.cafeteria.api.pedido.dto.CrearPedidoRequest;
+import com.cafeteria.api.pedido.dto.ContactoInvitadoRequest;
+import com.cafeteria.api.pedido.dto.CrearPedidoInvitadoRequest;
 import com.cafeteria.api.pedido.dto.ItemPedidoRequest;
 import com.cafeteria.api.pedido.dto.PedidoCreadoResponse;
 import com.cafeteria.api.pedido.dto.PedidoDetalleResponse;
+import com.cafeteria.api.pedido.dto.PedidoInvitadoCreadoResponse;
 import com.cafeteria.api.sucursal.SucursalActivaRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -15,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -35,6 +39,7 @@ public class PedidoService {
     private final MenuRepository menuRepository;
     private final SucursalActivaRepository sucursalActivaRepository;
     private final PedidosDelCliente pedidosDelCliente;
+    private final PedidosDelInvitado pedidosDelInvitado;
 
     /** Tope de pedidos en PENDIENTE_PAGO por cliente (0 o menos = sin tope). */
     @Value("${app.pedidos.max-pendientes-por-cliente:0}")
@@ -60,21 +65,60 @@ public class PedidoService {
                     "Tienes demasiados pedidos pendientes de pago. Págalos o espera a que se cancelen.");
         }
 
-        sucursalActivaRepository.findById(request.sucursalId())
+        Pedido pedido = new Pedido();
+        pedido.setClienteId(clienteId);
+        BigDecimal total = guardarConDetalle(pedido, request.sucursalId(), request.items());
+
+        return new PedidoCreadoResponse(pedido.getId(), total, EstadoPedido.PENDIENTE_PAGO.name());
+    }
+
+    /**
+     * Crea un pedido de invitado (compra sin registro). Queda sin CLIENTE_ID,
+     * así que no suma puntos. Devuelve una sola vez el token de acceso; en la
+     * BD solo queda su hash.
+     */
+    @Transactional("clienteTransactionManager")
+    public PedidoInvitadoCreadoResponse crearInvitado(CrearPedidoInvitadoRequest request) {
+        ContactoInvitadoRequest contacto = request.contacto();
+        String token = TokenInvitado.generar();
+
+        Pedido pedido = new Pedido();
+        pedido.setInvitadoNombre(contacto.nombre().trim());
+        pedido.setInvitadoEmail(contacto.email().trim());
+        pedido.setInvitadoTelefono(contacto.telefono());
+        pedido.setTokenInvitadoHash(TokenInvitado.hash(token));
+        BigDecimal total = guardarConDetalle(pedido, request.sucursalId(), request.items());
+
+        return new PedidoInvitadoCreadoResponse(
+                pedido.getId(), total, EstadoPedido.PENDIENTE_PAGO.name(), token);
+    }
+
+    /** Estado del pedido de invitado (para mostrar el código tras pagar). */
+    @Transactional(value = "clienteTransactionManager", readOnly = true)
+    public PedidoClienteVista pedidoInvitado(Long pedidoId, String token) {
+        return pedidosDelInvitado.pedidoDelInvitado(pedidoId, token).pedido();
+    }
+
+    /**
+     * Valida la sucursal, relee en lote los precios del menú, y guarda el
+     * pedido con su detalle. Devuelve el total calculado.
+     */
+    private BigDecimal guardarConDetalle(Pedido pedido, Long sucursalId, List<ItemPedidoRequest> items) {
+        sucursalActivaRepository.findById(sucursalId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.BAD_REQUEST, "La sucursal no existe o no está activa"));
 
         // Una sola consulta para todos los ítems (en vez de una por ítem):
         // el precio se sigue releyendo siempre del menú en la BD, solo que
         // en lote.
-        List<Long> productoIds = request.items().stream()
+        List<Long> productoIds = items.stream()
                 .map(ItemPedidoRequest::productoId)
                 .distinct()
                 .toList();
         Map<Long, MenuItem> menuPorProducto = menuRepository.findAllById(productoIds).stream()
                 .collect(Collectors.toMap(MenuItem::getProductoId, Function.identity()));
 
-        var calculo = LineasPedido.calcular(request.items(),
+        var calculo = LineasPedido.calcular(items,
                 ItemPedidoRequest::productoId, ItemPedidoRequest::cantidad,
                 id -> {
                     MenuItem producto = menuPorProducto.get(id);
@@ -85,9 +129,7 @@ public class PedidoService {
                     return producto.getPrecio();
                 });
 
-        Pedido pedido = new Pedido();
-        pedido.setClienteId(clienteId);
-        pedido.setSucursalId(request.sucursalId());
+        pedido.setSucursalId(sucursalId);
         pedido.setTotal(calculo.total());
         pedidoRepository.save(pedido);
 
@@ -100,8 +142,7 @@ public class PedidoService {
             detallePedidoRepository.save(detalle);
         }
 
-        return new PedidoCreadoResponse(pedido.getId(), calculo.total(),
-                EstadoPedido.PENDIENTE_PAGO.name());
+        return calculo.total();
     }
 
     @Transactional(value = "clienteTransactionManager", readOnly = true)

@@ -73,6 +73,26 @@ class SeguridadRateLimitMvcTests {
     }
 
     @Test
+    void laCompraSinRegistroEsPublicaPermiteElHeaderDelTokenYSeLimitaPorIp() throws Exception {
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .options("/api/pedidos-invitado/1")
+                        .header(HttpHeaders.ORIGIN, "https://app.ejemplo.com")
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "X-Pedido-Token"))
+                .andExpect(status().isOk());
+
+        // Sin controlador cargado en esta prueba: 404 demuestra que seguridad la deja pasar.
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post("/api/pedidos-invitado").header("X-Forwarded-For", "198.51.100.9"))
+                    .andExpect(status().isNotFound());
+        }
+        mvc.perform(post("/api/pedidos-invitado").header("X-Forwarded-For", "198.51.100.9"))
+                .andExpect(status().isTooManyRequests());
+        // No gasta el cupo del login.
+        mvc.perform(login("198.51.100.9")).andExpect(status().isOk());
+    }
+
+    @Test
     void elLoginSeLimitaPorIpRealYDevuelve429ConJsonYRetryAfter() throws Exception {
         mvc.perform(login("198.51.100.1")).andExpect(status().isOk());
         mvc.perform(login("198.51.100.1")).andExpect(status().isOk());
